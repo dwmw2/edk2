@@ -8,6 +8,7 @@ SPDX-License-Identifier: BSD-2-Clause-Patent
 
 #include "LegacyBiosInterface.h"
 #include <IndustryStandard/Pci.h>
+#include <Library/UefiBootManagerLib.h>
 
 // Give floppy 3 states
 // FLOPPY_PRESENT_WITH_MEDIA  = Floppy controller present and media is inserted
@@ -280,6 +281,8 @@ LegacyBiosBuildBbs (
     UINTN                     BusNum;
     UINTN                     DevNum;
     UINTN                     FuncNum;
+    CHAR16                    *Description;
+    CHAR8                     AsciiDescription[32];
 
     for (Removable = 0; Removable < 2; Removable++) {
       for (BlockIndex = 0; BlockIndex < NumberBlockIoHandles; BlockIndex++) {
@@ -372,8 +375,53 @@ LegacyBiosBuildBbs (
           continue;
         }
 
-        DEBUG ((DEBUG_INFO, "Add Legacy Bbs entry for PCI %d/%d/%d\n",
-          BusNum, DevNum, FuncNum));
+        Description = EfiBootManagerGetBootDescription (L"Legacy ", BlockIoHandles[BlockIndex]);
+
+        DEBUG ((DEBUG_INFO, "Add Legacy Bbs entry for PCI %d/%d/%d: %s\n",
+          BusNum, DevNum, FuncNum, Description ? Description : L"<No description>"));
+
+        if (Description != NULL) {
+          VOID *BbsDescription;
+
+	  //
+	  // Avoid uninitialised warnings from stupid compilers.
+	  //
+	  BbsDescription = NULL;
+
+          //
+          // Truncate Description and convert to ASCII.
+          //
+          if (StrLen (Description) >= sizeof (AsciiDescription)) {
+                  Description[sizeof (AsciiDescription) - 1] = L'\0';
+          }
+          UnicodeStrToAsciiStrS (Description, AsciiDescription, sizeof (AsciiDescription));
+
+          //
+          // Copy to low memory and reference from BbsTable
+          //
+          Status = Private->LegacyBios.GetLegacyRegion (
+                                         &Private->LegacyBios,
+                                         AsciiStrSize (AsciiDescription),
+                                         (UINTN)0, /* Any region */
+                                         (UINTN)1, /* Alignment */
+                                         &BbsDescription
+                                         );
+
+          if (!EFI_ERROR (Status)) {
+            Status = Private->LegacyBios.CopyLegacyRegion (
+                                           &Private->LegacyBios,
+                                           AsciiStrSize (AsciiDescription),
+                                           BbsDescription,
+                                           AsciiDescription
+                                           );
+          }
+          if (!EFI_ERROR (Status)) {
+            BbsTable[BbsIndex].DescStringSegment = (UINT16) (((UINTN) BbsDescription >> 16) << 12);
+            BbsTable[BbsIndex].DescStringOffset  = (UINT16) (UINTN) BbsDescription;
+          }
+
+          FreePool (Description);
+        }
 
         BbsTable[BbsIndex].Bus                      = BusNum;
         BbsTable[BbsIndex].Device                   = DevNum;
